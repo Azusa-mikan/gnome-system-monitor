@@ -1,0 +1,11 @@
+{
+  "name": "System Monitor",
+  "description": "Monitor system from the top bar",
+  "uuid": "system-monitor@azusa-mikan.github.com",
+  "gettext-domain": "system-monitor@azusa-mikan.github.com",
+  "settings-schema": "org.gnome.shell.extensions.azusa-mikan.system-monitor",
+  "shell-version": [
+    "51"
+  ],
+  "url": "https://github.com/Azusa-mikan/system-monitor"
+}
