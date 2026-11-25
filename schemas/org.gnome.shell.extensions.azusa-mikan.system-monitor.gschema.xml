@@ -12,6 +12,10 @@ SPDX-License-Identifier: GPL-2.0-or-later
       <default>true</default>
       <summary>Show CPU usage</summary>
     </key>
+    <key name="show-gpu" type="b">
+      <default>true</default>
+      <summary>Show GPU usage</summary>
+    </key>
     <key name="show-memory" type="b">
       <default>true</default>
       <summary>Show memory usage</summary>

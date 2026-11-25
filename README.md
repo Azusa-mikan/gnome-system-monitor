@@ -1,6 +1,6 @@
 # System Monitor
 
-A GNOME Shell extension that monitors CPU, memory, swap, network usage, and AMD APU package power (PPT) from the top bar.
+A GNOME Shell extension that monitors CPU, GPU, memory, swap, network usage, and AMD APU package power (PPT) from the top bar.
 
 Based on the `system-monitor` extension from GNOME's official [gnome-shell-extensions](https://gitlab.gnome.org/GNOME/gnome-shell-extensions) repository, modified as an independent fork with an isolated UUID, GSettings schema, and CSS namespace so it can coexist with the upstream extension.
 

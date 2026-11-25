@@ -21,6 +21,22 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const THRESHOLD_HIGH = 0.80;
+const SYSFS_DECODER = new TextDecoder();
+
+/**
+ * @param {string} path
+ * @returns {string | null}
+ */
+function readSysfsText(path) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        if (!ok)
+            return null;
+        return SYSFS_DECODER.decode(bytes).trim();
+    } catch {
+        return null;
+    }
+}
 
 // adapted from load-graph.cpp in gnome-system-monitor
 /**
@@ -114,6 +130,12 @@ class LoadStatSection extends StatSection {
 
     _update() {
         const load = this._getLoadValue();
+        if (load === null) {
+            this.label.text = '—';
+            this.remove_style_class_name('high-usage');
+            return;
+        }
+
         this.label.text = this.#formatter.format(load);
 
         if (load >= THRESHOLD_HIGH)
@@ -146,6 +168,110 @@ class CpuSection extends LoadStatSection {
         this.#prevCpu = cpu;
 
         return (user + sys + nice) / Math.max(total, 1.0);
+    }
+}
+
+class GpuSection extends LoadStatSection {
+    static {
+        GObject.registerClass(this);
+    }
+
+    static #drmRoot = '/sys/class/drm';
+
+    constructor(iconDir) {
+        super(iconDir, 'gpu-symbolic', _('GPU stats'));
+    }
+
+    _readPercent(path) {
+        const text = readSysfsText(path);
+        if (text === null)
+            return null;
+
+        const value = Number.parseInt(text, 10);
+        if (!Number.isFinite(value) || value < 0 || value > 100)
+            return null;
+
+        return value / 100;
+    }
+
+    _isAmdgpuDriver(deviceDir) {
+        try {
+            const link = GLib.file_read_link(
+                GLib.build_filenamev([deviceDir, 'driver']));
+            return GLib.path_get_basename(link) === 'amdgpu';
+        } catch {
+            return false;
+        }
+    }
+
+    _findGpuSensor() {
+        let rootDir;
+        try {
+            rootDir = GLib.Dir.open(GpuSection.#drmRoot, 0);
+        } catch {
+            return null;
+        }
+
+        let bestPath = null;
+        let bestScore = -1;
+
+        try {
+            let entry;
+            while ((entry = rootDir.read_name()) !== null) {
+                if (!/^card\d+$/.test(entry))
+                    continue;
+
+                const deviceDir = GLib.build_filenamev([
+                    GpuSection.#drmRoot,
+                    entry,
+                    'device',
+                ]);
+                const busyPath = GLib.build_filenamev([
+                    deviceDir,
+                    'gpu_busy_percent',
+                ]);
+                if (this._readPercent(busyPath) === null)
+                    continue;
+
+                const isAmdgpu = this._isAmdgpuDriver(deviceDir);
+                const isBootVga = readSysfsText(
+                    GLib.build_filenamev([deviceDir, 'boot_vga'])) === '1';
+                const score = (isAmdgpu ? 2 : 0) + (isBootVga ? 1 : 0);
+
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestPath = busyPath;
+                }
+            }
+        } finally {
+            rootDir.close();
+        }
+
+        return bestPath;
+    }
+
+    _sync() {
+        if (this.visible && this._sensorPath === null)
+            this._sensorPath = undefined;
+        super._sync();
+    }
+
+    _getLoadValue() {
+        if (this._sensorPath === undefined)
+            this._sensorPath = this._findGpuSensor();
+
+        let load = this._sensorPath
+            ? this._readPercent(this._sensorPath)
+            : null;
+
+        if (load === null && this._sensorPath) {
+            this._sensorPath = this._findGpuSensor();
+            load = this._sensorPath
+                ? this._readPercent(this._sensorPath)
+                : null;
+        }
+
+        return load;
     }
 }
 
@@ -360,7 +486,6 @@ class PowerSection extends StatSection {
     }
 
     static #hwmonRoot = '/sys/class/hwmon';
-    static #decoder = new TextDecoder();
     static #decimalFormatter = new Intl.NumberFormat(undefined, {
         maximumFractionDigits: 1,
         minimumFractionDigits: 1,
@@ -374,19 +499,8 @@ class PowerSection extends StatSection {
         super(iconDir, 'power-symbolic', _('Power stats'));
     }
 
-    _readText(path) {
-        try {
-            const [ok, bytes] = GLib.file_get_contents(path);
-            if (!ok)
-                return null;
-            return PowerSection.#decoder.decode(bytes).trim();
-        } catch {
-            return null;
-        }
-    }
-
     _readMicrowatts(path) {
-        const text = this._readText(path);
+        const text = readSysfsText(path);
         if (text === null)
             return null;
 
@@ -415,10 +529,10 @@ class PowerSection extends StatSection {
                     continue;
 
                 const hwmonDir = GLib.build_filenamev([PowerSection.#hwmonRoot, entry]);
-                if (this._readText(GLib.build_filenamev([hwmonDir, 'name'])) !== 'amdgpu')
+                if (readSysfsText(GLib.build_filenamev([hwmonDir, 'name'])) !== 'amdgpu')
                     continue;
 
-                const isBootVga = this._readText(
+                const isBootVga = readSysfsText(
                     GLib.build_filenamev([hwmonDir, 'device', 'boot_vga'])) === '1';
 
                 let subDir;
@@ -449,7 +563,7 @@ class PowerSection extends StatSection {
                 }
 
                 for (const [index, channel] of channels) {
-                    const label = this._readText(
+                    const label = readSysfsText(
                         GLib.build_filenamev([hwmonDir, `power${index}_label`]));
                     const isPpt = label === 'PPT';
 
@@ -544,6 +658,12 @@ class Indicator extends PanelMenu.Button {
             Gio.SettingsBindFlags.GET);
         box.add_child(this._cpuSection);
 
+        this._gpuSection = new GpuSection(iconDir);
+        this._settings.bind('show-gpu',
+            this._gpuSection, 'visible',
+            Gio.SettingsBindFlags.GET);
+        box.add_child(this._gpuSection);
+
         this._memSection = new MemSection(iconDir);
         this._settings.bind('show-memory',
             this._memSection, 'visible',
@@ -579,6 +699,8 @@ class Indicator extends PanelMenu.Button {
 
         this._cpuItem = this.menu.addAction(_('CPU'),
             () => this._toggleSettings('show-cpu'));
+        this._gpuItem = this.menu.addAction(_('GPU'),
+            () => this._toggleSettings('show-gpu'));
         this._memItem = this.menu.addAction(_('Memory'),
             () => this._toggleSettings('show-memory'));
         this._swapItem = this.menu.addAction(_('Swap'),
@@ -624,6 +746,9 @@ class Indicator extends PanelMenu.Button {
 
     _sync() {
         this._cpuItem.setOrnament(this._settings.get_boolean('show-cpu')
+            ? PopupMenu.Ornament.CHECK
+            : PopupMenu.Ornament.NONE);
+        this._gpuItem.setOrnament(this._settings.get_boolean('show-gpu')
             ? PopupMenu.Ornament.CHECK
             : PopupMenu.Ornament.NONE);
         this._memItem.setOrnament(this._settings.get_boolean('show-memory')
