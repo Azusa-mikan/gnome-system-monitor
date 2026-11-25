@@ -354,6 +354,164 @@ class DownloadSection extends NetStatSection {
     }
 }
 
+class PowerSection extends StatSection {
+    static {
+        GObject.registerClass(this);
+    }
+
+    static #hwmonRoot = '/sys/class/hwmon';
+    static #decoder = new TextDecoder();
+    static #decimalFormatter = new Intl.NumberFormat(undefined, {
+        maximumFractionDigits: 1,
+        minimumFractionDigits: 1,
+    });
+
+    static #intFormatter = new Intl.NumberFormat(undefined, {
+        maximumFractionDigits: 0,
+    });
+
+    constructor(iconDir) {
+        super(iconDir, 'power-symbolic', _('Power stats'));
+    }
+
+    _readText(path) {
+        try {
+            const [ok, bytes] = GLib.file_get_contents(path);
+            if (!ok)
+                return null;
+            return PowerSection.#decoder.decode(bytes).trim();
+        } catch {
+            return null;
+        }
+    }
+
+    _readMicrowatts(path) {
+        const text = this._readText(path);
+        if (text === null)
+            return null;
+
+        const value = Number.parseInt(text, 10);
+        if (!Number.isFinite(value) || value < 0)
+            return null;
+
+        return value;
+    }
+
+    _findPowerSensor() {
+        let rootDir;
+        try {
+            rootDir = GLib.Dir.open(PowerSection.#hwmonRoot, 0);
+        } catch {
+            return null;
+        }
+
+        let bestPath = null;
+        let bestScore = -1;
+
+        try {
+            let entry;
+            while ((entry = rootDir.read_name()) !== null) {
+                if (!entry.startsWith('hwmon'))
+                    continue;
+
+                const hwmonDir = GLib.build_filenamev([PowerSection.#hwmonRoot, entry]);
+                if (this._readText(GLib.build_filenamev([hwmonDir, 'name'])) !== 'amdgpu')
+                    continue;
+
+                const isBootVga = this._readText(
+                    GLib.build_filenamev([hwmonDir, 'device', 'boot_vga'])) === '1';
+
+                let subDir;
+                try {
+                    subDir = GLib.Dir.open(hwmonDir, 0);
+                } catch {
+                    continue;
+                }
+
+                const channels = new Map();
+                try {
+                    let filename;
+                    while ((filename = subDir.read_name()) !== null) {
+                        const match = /^power(\d+)_(average|input)$/.exec(filename);
+                        if (!match)
+                            continue;
+
+                        const [, index, kind] = match;
+                        let channel = channels.get(index);
+                        if (!channel) {
+                            channel = {average: null, input: null};
+                            channels.set(index, channel);
+                        }
+                        channel[kind] = GLib.build_filenamev([hwmonDir, filename]);
+                    }
+                } finally {
+                    subDir.close();
+                }
+
+                for (const [index, channel] of channels) {
+                    const label = this._readText(
+                        GLib.build_filenamev([hwmonDir, `power${index}_label`]));
+                    const isPpt = label === 'PPT';
+
+                    const candidates = [
+                        {path: channel.average, hasAverage: true},
+                        {path: channel.input, hasAverage: false},
+                    ];
+
+                    for (const {path, hasAverage} of candidates) {
+                        if (!path || this._readMicrowatts(path) === null)
+                            continue;
+
+                        const score = (isPpt ? 4 : 0) + (isBootVga ? 2 : 0) + (hasAverage ? 1 : 0);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestPath = path;
+                        }
+                        break;
+                    }
+                }
+            }
+        } finally {
+            rootDir.close();
+        }
+
+        return bestPath;
+    }
+
+    _sync() {
+        if (this.visible && this._sensorPath === null)
+            this._sensorPath = undefined;
+        super._sync();
+    }
+
+    _update() {
+        if (this._sensorPath === undefined)
+            this._sensorPath = this._findPowerSensor();
+
+        let microwatts = this._sensorPath
+            ? this._readMicrowatts(this._sensorPath)
+            : null;
+
+        if (microwatts === null && this._sensorPath) {
+            this._sensorPath = this._findPowerSensor();
+            microwatts = this._sensorPath
+                ? this._readMicrowatts(this._sensorPath)
+                : null;
+        }
+
+        if (microwatts === null) {
+            this.label.text = '—';
+            return;
+        }
+
+        const watts = microwatts / 1_000_000;
+        const formatter = watts >= 99.95
+            ? PowerSection.#intFormatter
+            : PowerSection.#decimalFormatter;
+        this.label.text = `${formatter.format(watts)}W`;
+    }
+}
+
 class Indicator extends PanelMenu.Button {
     static {
         GObject.registerClass(this);
@@ -410,6 +568,12 @@ class Indicator extends PanelMenu.Button {
             Gio.SettingsBindFlags.GET);
         box.add_child(this._dlSection);
 
+        this._powerSection = new PowerSection(iconDir);
+        this._settings.bind('show-power',
+            this._powerSection, 'visible',
+            Gio.SettingsBindFlags.GET);
+        box.add_child(this._powerSection);
+
         this.menu.addMenuItem(
             new PopupMenu.PopupSeparatorMenuItem(_('Show')));
 
@@ -423,6 +587,8 @@ class Indicator extends PanelMenu.Button {
             () => this._toggleSettings('show-upload'));
         this._dlItem = this.menu.addAction(_('Download'),
             () => this._toggleSettings('show-download'));
+        this._powerItem = this.menu.addAction(_('Power'),
+            () => this._toggleSettings('show-power'));
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -470,6 +636,9 @@ class Indicator extends PanelMenu.Button {
             ? PopupMenu.Ornament.CHECK
             : PopupMenu.Ornament.NONE);
         this._dlItem.setOrnament(this._settings.get_boolean('show-download')
+            ? PopupMenu.Ornament.CHECK
+            : PopupMenu.Ornament.NONE);
+        this._powerItem.setOrnament(this._settings.get_boolean('show-power')
             ? PopupMenu.Ornament.CHECK
             : PopupMenu.Ornament.NONE);
 

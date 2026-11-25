@@ -28,5 +28,9 @@ SPDX-License-Identifier: GPL-2.0-or-later
       <default>true</default>
       <summary>Show download</summary>
     </key>
+    <key name="show-power" type="b">
+      <default>true</default>
+      <summary>Show power usage</summary>
+    </key>
   </schema>
 </schemalist>
