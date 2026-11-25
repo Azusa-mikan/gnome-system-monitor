@@ -9,6 +9,14 @@
   padding: 0 6px;
 }
 
+.azusa-system-monitor-stat-section.azusa-system-monitor-upload-section {
+  padding-left: 0;
+}
+
+.azusa-system-monitor-stat-section.azusa-system-monitor-power-section {
+  padding-left: 4px;
+}
+
 .azusa-system-monitor-stat-section-icon {icon-size: 1.08em;}
 .azusa-system-monitor-stat-section-label {
   min-width: 3.0em;

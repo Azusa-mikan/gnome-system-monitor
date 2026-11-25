@@ -154,6 +154,7 @@ class CpuSection extends LoadStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'processor-symbolic', _('CPU stats'));
+        this.add_style_class_name('azusa-system-monitor-cpu-section');
     }
 
     _getLoadValue() {
@@ -180,6 +181,7 @@ class GpuSection extends LoadStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'gpu-symbolic', _('GPU stats'));
+        this.add_style_class_name('azusa-system-monitor-gpu-section');
     }
 
     _readPercent(path) {
@@ -282,6 +284,7 @@ class MemSection extends LoadStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'memory-symbolic', _('Memory stats'));
+        this.add_style_class_name('azusa-system-monitor-memory-section');
     }
 
     _getLoadValue() {
@@ -300,6 +303,7 @@ class SwapSection extends LoadStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'swap-symbolic', _('Swap stats'));
+        this.add_style_class_name('azusa-system-monitor-swap-section');
     }
 
     _getLoadValue() {
@@ -459,6 +463,7 @@ class UploadSection extends NetStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'upload-symbolic', _('Upload stats'));
+        this.add_style_class_name('azusa-system-monitor-upload-section');
     }
 
     _getBytes(netload) {
@@ -473,6 +478,7 @@ class DownloadSection extends NetStatSection {
 
     constructor(iconDir) {
         super(iconDir, 'download-symbolic', _('Download stats'));
+        this.add_style_class_name('azusa-system-monitor-download-section');
     }
 
     _getBytes(netload) {
@@ -497,6 +503,7 @@ class PowerSection extends StatSection {
 
     constructor(iconDir) {
         super(iconDir, 'power-symbolic', _('Power stats'));
+        this.add_style_class_name('azusa-system-monitor-power-section');
     }
 
     _readMicrowatts(path) {
