@@ -5,7 +5,13 @@
   "gettext-domain": "system-monitor@azusa-mikan.github.com",
   "settings-schema": "org.gnome.shell.extensions.azusa-mikan.system-monitor",
   "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
     "51"
   ],
-  "url": "https://github.com/Azusa-mikan/system-monitor"
+  "url": "https://github.com/Azusa-mikan/gnome-system-monitor"
 }

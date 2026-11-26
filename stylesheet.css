@@ -5,23 +5,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-.azusa-system-monitor-stat-section {
-  padding: 0 6px;
-}
-
-.azusa-system-monitor-stat-section.azusa-system-monitor-upload-section {
-  padding-left: 0;
-}
-
-.azusa-system-monitor-stat-section.azusa-system-monitor-power-section {
-  padding-left: 4px;
-}
-
 .azusa-system-monitor-stat-section-icon {icon-size: 1.08em;}
 .azusa-system-monitor-stat-section-label {
-  min-width: 3.0em;
   font-size: 0.9em;
- }
+}
 .azusa-system-monitor-placeholder {-st-icon-style: symbolic;}
 
 .panel-button .azusa-system-monitor-stat-section.high-usage {color: #ff7800;}

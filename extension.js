@@ -20,8 +20,14 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {getIndicatorOrder, ORDER_KEY} from './indicatorOrder.js';
+
 const THRESHOLD_HIGH = 0.80;
 const SYSFS_DECODER = new TextDecoder();
+// These SVGs have 3 transparent units on each side of their 16-unit viewBox.
+const INSET_ICONS = new Set([
+    'upload-symbolic', 'download-symbolic', 'power-symbolic', 'temperature-symbolic',
+]);
 
 /**
  * @param {string} path
@@ -35,6 +41,22 @@ function readSysfsText(path) {
         return SYSFS_DECODER.decode(bytes).trim();
     } catch {
         return null;
+    }
+}
+
+function* listSysfsEntries(path) {
+    // GLib.Dir.open() is not exposed by the GJS shipped with GNOME 45.
+    let entries;
+    try {
+        entries = Gio.File.new_for_path(path).enumerate_children(
+            'standard::name', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        let info;
+        while ((info = entries.next_file(null)) !== null)
+            yield info.get_name();
+    } catch {
+        // A driver can remove a sysfs directory or device during enumeration.
+    } finally {
+        entries?.close(null);
     }
 }
 
@@ -68,7 +90,24 @@ class StatSection extends St.BoxLayout {
             style_class: 'azusa-system-monitor-stat-section-icon',
             gicon: new Gio.FileIcon({file}),
         });
-        this.add_child(this._icon);
+        if (INSET_ICONS.has(iconName)) {
+            // Crop the layout slot without resizing the rendered icon.
+            const slot = new Clutter.Actor({
+                layout_manager: new Clutter.FixedLayout(),
+                y_align: Clutter.ActorAlign.CENTER,
+                clip_to_allocation: true,
+            });
+            slot.add_child(this._icon);
+            this._icon.connect_after('style-changed', () => {
+                const [, size] = this._icon.get_preferred_width(-1);
+                const inset = Math.floor(size * 3 / 16);
+                this._icon.set_position(-inset, 0);
+                slot.set_size(size - 2 * inset, size);
+            });
+            this.add_child(slot);
+        } else {
+            this.add_child(this._icon);
+        }
 
         this.label = new St.Label({
             style_class: 'azusa-system-monitor-stat-section-label',
@@ -207,46 +246,34 @@ class GpuSection extends LoadStatSection {
     }
 
     _findGpuSensor() {
-        let rootDir;
-        try {
-            rootDir = GLib.Dir.open(GpuSection.#drmRoot, 0);
-        } catch {
-            return null;
-        }
-
         let bestPath = null;
         let bestScore = -1;
 
-        try {
-            let entry;
-            while ((entry = rootDir.read_name()) !== null) {
-                if (!/^card\d+$/.test(entry))
-                    continue;
+        for (const entry of listSysfsEntries(GpuSection.#drmRoot)) {
+            if (!/^card\d+$/.test(entry))
+                continue;
 
-                const deviceDir = GLib.build_filenamev([
-                    GpuSection.#drmRoot,
-                    entry,
-                    'device',
-                ]);
-                const busyPath = GLib.build_filenamev([
-                    deviceDir,
-                    'gpu_busy_percent',
-                ]);
-                if (this._readPercent(busyPath) === null)
-                    continue;
+            const deviceDir = GLib.build_filenamev([
+                GpuSection.#drmRoot,
+                entry,
+                'device',
+            ]);
+            const busyPath = GLib.build_filenamev([
+                deviceDir,
+                'gpu_busy_percent',
+            ]);
+            if (this._readPercent(busyPath) === null)
+                continue;
 
-                const isAmdgpu = this._isAmdgpuDriver(deviceDir);
-                const isBootVga = readSysfsText(
-                    GLib.build_filenamev([deviceDir, 'boot_vga'])) === '1';
-                const score = (isAmdgpu ? 2 : 0) + (isBootVga ? 1 : 0);
+            const isAmdgpu = this._isAmdgpuDriver(deviceDir);
+            const isBootVga = readSysfsText(
+                GLib.build_filenamev([deviceDir, 'boot_vga'])) === '1';
+            const score = (isAmdgpu ? 2 : 0) + (isBootVga ? 1 : 0);
 
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestPath = busyPath;
-                }
+            if (score > bestScore) {
+                bestScore = score;
+                bestPath = busyPath;
             }
-        } finally {
-            rootDir.close();
         }
 
         return bestPath;
@@ -293,6 +320,71 @@ class MemSection extends LoadStatSection {
 
         const {user, total} = mem;
         return user / Math.max(total, 1.0);
+    }
+}
+
+class TemperatureSection extends StatSection {
+    static {
+        GObject.registerClass(this);
+    }
+
+    static #hwmonRoot = '/sys/class/hwmon';
+    static #formatter = new Intl.NumberFormat(undefined, {maximumFractionDigits: 0});
+
+    constructor(iconDir) {
+        super(iconDir, 'temperature-symbolic', _('CPU package temperature'));
+        this.add_style_class_name('azusa-system-monitor-temperature-section');
+    }
+
+    _findSensors() {
+        const paths = [];
+        for (const entry of listSysfsEntries(TemperatureSection.#hwmonRoot)) {
+            if (!/^hwmon\d+$/.test(entry))
+                continue;
+
+            const hwmonDir = GLib.build_filenamev([TemperatureSection.#hwmonRoot, entry]);
+            const name = readSysfsText(GLib.build_filenamev([hwmonDir, 'name']));
+            if (name !== 'k10temp' && name !== 'coretemp')
+                continue;
+
+            for (const filename of listSysfsEntries(hwmonDir)) {
+                const match = /^(temp\d+)_label$/.exec(filename);
+                if (!match)
+                    continue;
+
+                const label = readSysfsText(GLib.build_filenamev([hwmonDir, filename]));
+                const isPackage = name === 'k10temp'
+                    ? label === 'Tctl'
+                    : label !== null && /^Package id \d+$/.test(label);
+                if (isPackage)
+                    paths.push(GLib.build_filenamev([hwmonDir, `${match[1]}_input`]));
+            }
+        }
+
+        return paths;
+    }
+
+    _sync() {
+        if (this.visible)
+            this._sensorPaths = this._findSensors();
+        super._sync();
+    }
+
+    _update() {
+        let hottest = null;
+        for (const path of this._sensorPaths) {
+            const text = readSysfsText(path);
+            if (text === null || !/^-?\d+$/.test(text))
+                continue;
+
+            const millidegrees = Number(text);
+            if (Number.isSafeInteger(millidegrees) && (hottest === null || millidegrees > hottest))
+                hottest = millidegrees;
+        }
+
+        this.label.text = hottest === null
+            ? '—'
+            : `${TemperatureSection.#formatter.format(hottest / 1000)}°C`;
     }
 }
 
@@ -408,8 +500,14 @@ class NetStatSection extends StatSection {
 
     _getFormat(bytes) {
         for (let i = 1; i < this.#formats.length; i++) {
-            if (bytes < this.#formats.at(i).factor)
-                return this.#formats.at(i - 1);
+            const previous = this.#formats[i - 1];
+            const next = this.#formats[i];
+            // Switch units before rounding would display 1,000 of the smaller unit.
+            const threshold = next.unitFactor === previous.unitFactor
+                ? next.factor
+                : next.factor - previous.unitFactor / 2;
+            if (bytes < threshold)
+                return previous;
         }
         return this.#formats.at(-1);
     }
@@ -519,81 +617,57 @@ class PowerSection extends StatSection {
     }
 
     _findPowerSensor() {
-        let rootDir;
-        try {
-            rootDir = GLib.Dir.open(PowerSection.#hwmonRoot, 0);
-        } catch {
-            return null;
-        }
-
         let bestPath = null;
         let bestScore = -1;
 
-        try {
-            let entry;
-            while ((entry = rootDir.read_name()) !== null) {
-                if (!entry.startsWith('hwmon'))
+        for (const entry of listSysfsEntries(PowerSection.#hwmonRoot)) {
+            if (!entry.startsWith('hwmon'))
+                continue;
+
+            const hwmonDir = GLib.build_filenamev([PowerSection.#hwmonRoot, entry]);
+            if (readSysfsText(GLib.build_filenamev([hwmonDir, 'name'])) !== 'amdgpu')
+                continue;
+
+            const isBootVga = readSysfsText(
+                GLib.build_filenamev([hwmonDir, 'device', 'boot_vga'])) === '1';
+
+            const channels = new Map();
+            for (const filename of listSysfsEntries(hwmonDir)) {
+                const match = /^power(\d+)_(average|input)$/.exec(filename);
+                if (!match)
                     continue;
 
-                const hwmonDir = GLib.build_filenamev([PowerSection.#hwmonRoot, entry]);
-                if (readSysfsText(GLib.build_filenamev([hwmonDir, 'name'])) !== 'amdgpu')
-                    continue;
-
-                const isBootVga = readSysfsText(
-                    GLib.build_filenamev([hwmonDir, 'device', 'boot_vga'])) === '1';
-
-                let subDir;
-                try {
-                    subDir = GLib.Dir.open(hwmonDir, 0);
-                } catch {
-                    continue;
+                const [, index, kind] = match;
+                let channel = channels.get(index);
+                if (!channel) {
+                    channel = {average: null, input: null};
+                    channels.set(index, channel);
                 }
+                channel[kind] = GLib.build_filenamev([hwmonDir, filename]);
+            }
 
-                const channels = new Map();
-                try {
-                    let filename;
-                    while ((filename = subDir.read_name()) !== null) {
-                        const match = /^power(\d+)_(average|input)$/.exec(filename);
-                        if (!match)
-                            continue;
+            for (const [index, channel] of channels) {
+                const label = readSysfsText(
+                    GLib.build_filenamev([hwmonDir, `power${index}_label`]));
+                const isPpt = label === 'PPT';
 
-                        const [, index, kind] = match;
-                        let channel = channels.get(index);
-                        if (!channel) {
-                            channel = {average: null, input: null};
-                            channels.set(index, channel);
-                        }
-                        channel[kind] = GLib.build_filenamev([hwmonDir, filename]);
+                const candidates = [
+                    {path: channel.average, hasAverage: true},
+                    {path: channel.input, hasAverage: false},
+                ];
+
+                for (const {path, hasAverage} of candidates) {
+                    if (!path || this._readMicrowatts(path) === null)
+                        continue;
+
+                    const score = (isPpt ? 4 : 0) + (isBootVga ? 2 : 0) + (hasAverage ? 1 : 0);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestPath = path;
                     }
-                } finally {
-                    subDir.close();
-                }
-
-                for (const [index, channel] of channels) {
-                    const label = readSysfsText(
-                        GLib.build_filenamev([hwmonDir, `power${index}_label`]));
-                    const isPpt = label === 'PPT';
-
-                    const candidates = [
-                        {path: channel.average, hasAverage: true},
-                        {path: channel.input, hasAverage: false},
-                    ];
-
-                    for (const {path, hasAverage} of candidates) {
-                        if (!path || this._readMicrowatts(path) === null)
-                            continue;
-
-                        const score = (isPpt ? 4 : 0) + (isBootVga ? 2 : 0) + (hasAverage ? 1 : 0);
-                        if (score > bestScore) {
-                            bestScore = score;
-                            bestPath = path;
-                        }
-                        break;
-                    }
+                    break;
                 }
             }
-        } finally {
-            rootDir.close();
         }
 
         return bestPath;
@@ -639,7 +713,7 @@ class Indicator extends PanelMenu.Button {
     }
 
     constructor(extension) {
-        GTop.glibtop_init();
+        // GTop initializes on the first read; older typelibs misbind glibtop_init().
         super(0.5, _('System stats'));
 
         this._settings = extension.getSettings();
@@ -677,6 +751,12 @@ class Indicator extends PanelMenu.Button {
             Gio.SettingsBindFlags.GET);
         box.add_child(this._memSection);
 
+        this._temperatureSection = new TemperatureSection(iconDir);
+        this._settings.bind('show-temperature',
+            this._temperatureSection, 'visible',
+            Gio.SettingsBindFlags.GET);
+        box.add_child(this._temperatureSection);
+
         this._swapSection = new SwapSection(iconDir);
         this._settings.bind('show-swap',
             this._swapSection, 'visible',
@@ -701,6 +781,47 @@ class Indicator extends PanelMenu.Button {
             Gio.SettingsBindFlags.GET);
         box.add_child(this._powerSection);
 
+        const sections = new Map([
+            ['cpu', this._cpuSection],
+            ['gpu', this._gpuSection],
+            ['memory', this._memSection],
+            ['temperature', this._temperatureSection],
+            ['swap', this._swapSection],
+            ['upload', this._ulSection],
+            ['download', this._dlSection],
+            ['power', this._powerSection],
+        ]);
+        const syncOrder = () => {
+            let index = 1; // Leave the placeholder at index 0.
+            for (const id of getIndicatorOrder(this._settings)) {
+                const section = sections.get(id);
+                if (section)
+                    box.set_child_at_index(section, index++);
+            }
+        };
+        this._settings.connectObject(`changed::${ORDER_KEY}`, syncOrder, this);
+        syncOrder();
+
+        const syncBoxSpacing = () => {
+            const left = this._settings.get_int('left-padding');
+            const right = this._settings.get_int('right-padding');
+            const spacing = this._settings.get_int('indicator-spacing');
+            box.set_style(`padding: 0 ${right}px 0 ${left}px; spacing: ${spacing}px;`);
+        };
+        const syncIconSpacing = () => {
+            const spacing = this._settings.get_int('icon-label-spacing');
+            for (const section of sections.values())
+                section.set_style(`spacing: ${spacing}px;`);
+        };
+        this._settings.connectObject(
+            'changed::left-padding', syncBoxSpacing,
+            'changed::right-padding', syncBoxSpacing,
+            'changed::indicator-spacing', syncBoxSpacing,
+            'changed::icon-label-spacing', syncIconSpacing,
+            this);
+        syncBoxSpacing();
+        syncIconSpacing();
+
         this.menu.addMenuItem(
             new PopupMenu.PopupSeparatorMenuItem(_('Show')));
 
@@ -710,6 +831,8 @@ class Indicator extends PanelMenu.Button {
             () => this._toggleSettings('show-gpu'));
         this._memItem = this.menu.addAction(_('Memory'),
             () => this._toggleSettings('show-memory'));
+        this._temperatureItem = this.menu.addAction(_('CPU Temperature'),
+            () => this._toggleSettings('show-temperature'));
         this._swapItem = this.menu.addAction(_('Swap'),
             () => this._toggleSettings('show-swap'));
         this._ulItem = this.menu.addAction(_('Upload'),
@@ -729,15 +852,18 @@ class Indicator extends PanelMenu.Button {
             () => this._updateSystemMonitorApp(), this);
         this._updateSystemMonitorApp();
 
-        this._settings.connectObject('changed',
-            () => this._sync(), this);
+        this._settings.connectObject('changed', (_settings, key) => {
+            if (key.startsWith('show-'))
+                this._sync();
+        }, this);
         this._sync();
     }
 
     _updateSystemMonitorApp() {
         const appSystem = Shell.AppSystem.get_default();
         this._systemMonitorApp =
-            appSystem.lookup_app('org.gnome.SystemMonitor.desktop');
+            appSystem.lookup_app('org.gnome.SystemMonitor.desktop') ??
+            appSystem.lookup_app('gnome-system-monitor.desktop');
         this._placeholder.gicon = this._systemMonitorApp?.icon ?? null;
         this.visible = this._systemMonitorApp != null;
     }
@@ -761,6 +887,9 @@ class Indicator extends PanelMenu.Button {
         this._memItem.setOrnament(this._settings.get_boolean('show-memory')
             ? PopupMenu.Ornament.CHECK
             : PopupMenu.Ornament.NONE);
+        this._temperatureItem.setOrnament(this._settings.get_boolean('show-temperature')
+            ? PopupMenu.Ornament.CHECK
+            : PopupMenu.Ornament.NONE);
         this._swapItem.setOrnament(this._settings.get_boolean('show-swap')
             ? PopupMenu.Ornament.CHECK
             : PopupMenu.Ornament.NONE);
@@ -775,7 +904,8 @@ class Indicator extends PanelMenu.Button {
             : PopupMenu.Ornament.NONE);
 
         this._placeholder.visible =
-            this._settings.list_keys().every(key => !this._settings.get_boolean(key));
+            this._settings.list_keys().filter(key => key.startsWith('show-'))
+                .every(key => !this._settings.get_boolean(key));
     }
 }
 

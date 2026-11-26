@@ -20,6 +20,10 @@ SPDX-License-Identifier: GPL-2.0-or-later
       <default>true</default>
       <summary>Show memory usage</summary>
     </key>
+    <key name="show-temperature" type="b">
+      <default>true</default>
+      <summary>Show CPU package temperature</summary>
+    </key>
     <key name="show-swap" type="b">
       <default>true</default>
       <summary>Show swap usage</summary>
@@ -35,6 +39,30 @@ SPDX-License-Identifier: GPL-2.0-or-later
     <key name="show-power" type="b">
       <default>true</default>
       <summary>Show power usage</summary>
+    </key>
+    <key name="indicator-order" type="as">
+      <default>['cpu', 'gpu', 'memory', 'temperature', 'power', 'swap', 'upload', 'download']</default>
+      <summary>Order of the panel indicators</summary>
+    </key>
+    <key name="left-padding" type="i">
+      <range min="0" max="48"/>
+      <default>6</default>
+      <summary>Padding before the first indicator in pixels</summary>
+    </key>
+    <key name="right-padding" type="i">
+      <range min="0" max="48"/>
+      <default>6</default>
+      <summary>Padding after the last indicator in pixels</summary>
+    </key>
+    <key name="indicator-spacing" type="i">
+      <range min="0" max="48"/>
+      <default>12</default>
+      <summary>Space between indicators in pixels</summary>
+    </key>
+    <key name="icon-label-spacing" type="i">
+      <range min="0" max="48"/>
+      <default>5</default>
+      <summary>Space between each icon and its value in pixels</summary>
     </key>
   </schema>
 </schemalist>
