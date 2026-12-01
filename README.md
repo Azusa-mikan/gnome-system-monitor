@@ -45,6 +45,8 @@ Open the extension preferences and go to **Panel** to reorder the top-bar indica
 - **Indicator order**: Use the up and down buttons to move indicators. **Reset order** restores CPU → GPU → Memory → CPU Temperature → Power → Swap → Upload → Download.
 - **Panel spacing**: Adjust left padding, right padding, spacing between indicators, and spacing between each icon and its value independently. **Reset spacing** restores `6 px`, `6 px`, `12 px`, and `5 px`, respectively.
 
+The panel indicator stays available even when no monitoring application is installed. The menu opens GNOME System Monitor when available, or Resources otherwise. If neither application is installed, only the launcher is hidden.
+
 ## Development
 
 For testing changes on Wayland without logging out:

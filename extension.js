@@ -863,9 +863,13 @@ class Indicator extends PanelMenu.Button {
         const appSystem = Shell.AppSystem.get_default();
         this._systemMonitorApp =
             appSystem.lookup_app('org.gnome.SystemMonitor.desktop') ??
-            appSystem.lookup_app('gnome-system-monitor.desktop');
-        this._placeholder.gicon = this._systemMonitorApp?.icon ?? null;
-        this.visible = this._systemMonitorApp != null;
+            appSystem.lookup_app('gnome-system-monitor.desktop') ??
+            appSystem.lookup_app('net.nokyan.Resources.desktop');
+        this._placeholder.gicon = this._systemMonitorApp?.icon ??
+            new Gio.ThemedIcon({name: 'utilities-system-monitor-symbolic'});
+        this._appMenuItem.visible = this._systemMonitorApp != null;
+        if (this._systemMonitorApp)
+            this._appMenuItem.label.text = _('Open %s').format(this._systemMonitorApp.get_name());
     }
 
     _openSystemMonitor() {
